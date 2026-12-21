@@ -69,6 +69,9 @@ def test_issue1_unique_volume_resolution() -> None:
     check("精确匹配 第一卷：归途 <-> 第一卷: 归途", fe.volume_names_match("第一卷：归途", "第一卷: 归途"))
     check("精确匹配 第一卷：归途 <-> 第一卷", fe.volume_names_match("第一卷：归途", "第一卷"))
     check("精确匹配 第一卷：归途 <-> 01_卷一_归途", fe.volume_names_match("第一卷：归途", "01_卷一_归途"))
+    check("识别新书默认分卷 第一卷：默认", fe.is_default_volume_name("第一卷：默认"))
+    check("识别新书默认分卷 默认", fe.is_default_volume_name("默认"))
+    check("非默认分卷 第一卷：争命", not fe.is_default_volume_name("第一卷：争命"))
     check(
         "拒绝子串误匹配 第二卷：归途续篇 <-> 归途",
         not fe.volume_names_match("第二卷：归途续篇", "归途"),

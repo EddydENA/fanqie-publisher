@@ -136,6 +136,16 @@ def normalize_volume_key(name: str) -> str:
     return re.sub(r"\s+", "", pure).lower()
 
 
+def is_default_volume_name(full_name: str) -> bool:
+    """判断是否为新建作品自带的默认占位分卷（如 '第一卷：默认' / '默认'）。
+
+    番茄新建作品默认带一个无章节的「第一卷：默认」，且平台禁止同时存在多个无章节分卷
+    （实测提示：暂不支持创建多个无章节的分卷）。首次遇到此类默认卷时应直接改名，
+    而非点击「新建分卷」。
+    """
+    return normalize_volume_key(full_name) in ("默认", "默认卷")
+
+
 def volume_names_match(existing_full_name: str, target_name: str) -> bool:
     """严格判断平台分卷名与目标卷名是否精确一致（禁止子串模糊匹配）。
 
@@ -357,6 +367,26 @@ async def _add_volume_in_modal(page, modal_sel: str, add_btn_sel: str, pure_name
     await page.wait_for_timeout(500)
 
 
+async def _rename_volume_in_modal(page, modal_sel: str, item_locator, pure_name: str) -> None:
+    """在已打开的分卷弹窗内点击某分卷行的编辑图标，将其改名为 pure_name 并点对勾确认。"""
+    modal = page.locator(modal_sel).first
+    edit_icon = item_locator.locator("i.tomato-edit").first
+    await edit_icon.wait_for(state="visible", timeout=5000)
+    await edit_icon.click()
+    await page.wait_for_timeout(400)
+
+    inp = modal.locator('input[placeholder="请输入分卷名字"], .chapter-volume-list-item-edit input, .editor-volume-list-item-edit input').first
+    await inp.wait_for(state="visible", timeout=5000)
+    await inp.fill("")
+    await inp.fill(pure_name[:MAX_VOLUME_NAME_LEN])
+    await page.wait_for_timeout(200)
+
+    confirm_icon = modal.locator("i.tomato-confirm").first
+    await confirm_icon.wait_for(state="visible", timeout=5000)
+    await confirm_icon.click()
+    await page.wait_for_timeout(500)
+
+
 async def _dismiss_editor_tour(page) -> None:
     """关闭番茄编辑器首次进入时可能弹出的新手引导浮层（reactour）。
 
@@ -454,21 +484,37 @@ async def ensure_editor_volume(page, target_vol_name: str) -> tuple[bool, bool]:
         raise RuntimeError(f"编辑器分卷列表中「{pure_target}」存在歧义（同时匹配：{dup_names}），已中止以防发错卷")
 
     if not hits:
-        logger.info(f"  编辑器中未找到分卷「{pure_target}」，自动新建分卷…")
-        await _add_volume_in_modal(
-            page,
-            ".editor-volume.byte-modal",
-            ".editor-volume-footer-add-volume",
-            pure_target,
-        )
-        created = True
+        # 新建作品自带「第一卷：默认」且平台禁止多个无章节分卷：优先直接给默认卷改名
+        items = modal.locator(".editor-volume-list-item-normal")
+        cnt = await items.count()
+        default_idx = -1
+        for i_def in range(cnt):
+            txt_def = (await items.nth(i_def).locator("span").first.inner_text()).strip()
+            if is_default_volume_name(txt_def):
+                default_idx = i_def
+                break
+        if default_idx >= 0:
+            logger.info(f"  检测到默认分卷，直接改名为「{pure_target}」…")
+            await _rename_volume_in_modal(
+                page, ".editor-volume.byte-modal", items.nth(default_idx), pure_target
+            )
+            created = True
+        else:
+            logger.info(f"  编辑器中未找到分卷「{pure_target}」，自动新建分卷…")
+            await _add_volume_in_modal(
+                page,
+                ".editor-volume.byte-modal",
+                ".editor-volume-footer-add-volume",
+                pure_target,
+            )
+            created = True
         hits = await _find_matching_items()
         if len(hits) != 1:
             try:
                 await modal.locator('button:has-text("取消")').first.click()
             except Exception:
                 pass
-            raise RuntimeError(f"新建分卷「{pure_target}」后未能唯一确认该分卷（命中 {len(hits)} 项）")
+            raise RuntimeError(f"新建/改名分卷「{pure_target}」后未能唯一确认该分卷（命中 {len(hits)} 项）")
 
     idx = hits[0][0]
     item = modal.locator(".editor-volume-list-item-normal").nth(idx)
@@ -544,13 +590,28 @@ async def create_volumes_on_manage_page(
 
     created: list[str] = []
     for name in to_create:
-        logger.info(f"  新建分卷: {name}")
-        await _add_volume_in_modal(
-            page,
-            ".chapter-volume.byte-modal",
-            ".chapter-volume-footer-add-volume",
-            name,
-        )
+        # 若列表里存在新书自带的「默认」占位分卷，优先改名而非新建（避免撞单空卷限制）
+        row_items = modal.locator(".chapter-volume-list-item-normal")
+        row_cnt = await row_items.count()
+        def_idx = -1
+        for i_def in range(row_cnt):
+            txt_def = (await row_items.nth(i_def).locator("span").first.inner_text()).strip()
+            if is_default_volume_name(txt_def):
+                def_idx = i_def
+                break
+        if def_idx >= 0:
+            logger.info(f"  默认分卷改名为: {name}")
+            await _rename_volume_in_modal(
+                page, ".chapter-volume.byte-modal", row_items.nth(def_idx), name
+            )
+        else:
+            logger.info(f"  新建分卷: {name}")
+            await _add_volume_in_modal(
+                page,
+                ".chapter-volume.byte-modal",
+                ".chapter-volume-footer-add-volume",
+                name,
+            )
         created.append(name)
 
     after = await _read_modal_volumes()
