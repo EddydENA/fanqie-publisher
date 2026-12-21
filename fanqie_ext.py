@@ -368,11 +368,22 @@ async def _add_volume_in_modal(page, modal_sel: str, add_btn_sel: str, pure_name
 
 
 async def _rename_volume_in_modal(page, modal_sel: str, item_locator, pure_name: str) -> None:
-    """在已打开的分卷弹窗内点击某分卷行的编辑图标，将其改名为 pure_name 并点对勾确认。"""
+    """在已打开的分卷弹窗内点击某分卷行的编辑图标，将其改名为 pure_name 并点对勾确认。
+
+    番茄分卷行的编辑图标 i.tomato-edit 默认通过 CSS :hover 显隐，必须先 hover 该行再点击。
+    """
     modal = page.locator(modal_sel).first
+    try:
+        await item_locator.hover()
+        await page.wait_for_timeout(250)
+    except Exception:
+        pass
     edit_icon = item_locator.locator("i.tomato-edit").first
-    await edit_icon.wait_for(state="visible", timeout=5000)
-    await edit_icon.click()
+    try:
+        await edit_icon.wait_for(state="visible", timeout=3000)
+        await edit_icon.click()
+    except Exception:
+        await edit_icon.click(force=True)
     await page.wait_for_timeout(400)
 
     inp = modal.locator('input[placeholder="请输入分卷名字"], .chapter-volume-list-item-edit input, .editor-volume-list-item-edit input').first
